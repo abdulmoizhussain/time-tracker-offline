@@ -438,3 +438,10 @@ See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for common issues such 
 
 
 Stopping a running entry clears the timer description for the next task, including stops from the entry list or unfinished-task popup. Start/Stop buttons align with the timer input row.
+
+
+## Build/Run via commandline
+> dotnet build TimeTracker.App\TimeTracker.App.csproj && dotnet run --project TimeTracker.App\TimeTracker.App.csproj
+> cmd /c dotnet run --project TimeTracker.App\TimeTracker.App.csproj
+> dotnet build TimeTracker.App\TimeTracker.App.csproj
+> dotnet run --project TimeTracker.App\TimeTracker.App.csproj
