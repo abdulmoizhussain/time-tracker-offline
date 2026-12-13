@@ -43,7 +43,8 @@ public sealed class JiraUploadTests : IDisposable
         using var connection = _factory.CreateConnection();
         await connection.OpenAsync();
         var schema = await connection.ExecuteScalarAsync<string>("SELECT sql FROM sqlite_master WHERE name = 'TimeEntries';");
-        await connection.ExecuteAsync("DROP TABLE JiraSettings; DROP TABLE JiraUploadHistory; PRAGMA user_version = 3;");
+        await connection.ExecuteAsync(TimeEntryRepositoryTests.ResetSessionEventsToLegacySql +
+            " DROP TABLE JiraSettings; DROP TABLE JiraUploadHistory; PRAGMA user_version = 3;");
         await _entries.InitializeAsync();
         await _entries.InitializeAsync();
         Assert.Equal(schema, await connection.ExecuteScalarAsync<string>("SELECT sql FROM sqlite_master WHERE name = 'TimeEntries';"));

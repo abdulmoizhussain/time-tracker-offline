@@ -52,7 +52,7 @@ internal static class Program
         Wait(repository.AddDurationEntryAsync("Historical long duration", TimeSpan.FromHours(333333), DateTime.Today.AddDays(-1)));
         var vm = new MainViewModel(repository, repository, Options.Create(new AppRuntimeOptions()));
         Wait(vm.InitializeAsync(database));
-        var main = new MainWindow(new ScreenEventsWindow(), new ImportExportHistoryWindow()) { DataContext = vm };
+        var main = new MainWindow(new ImportExportHistoryWindow()) { DataContext = vm };
         Render(main, 1100, 760, Path.Combine(output, "main-idle.png"));
         AssertTimerButtonAlignment(main, "StartTimerButton", "TimerDescriptionTextBox");
         AssertEntryAlignment(main);
@@ -454,7 +454,7 @@ internal static class Program
     }
 
     private static MainWindow CreateMain(MainViewModel vm)
-        => new(new ScreenEventsWindow(), new ImportExportHistoryWindow()) { DataContext = vm };
+        => new(new ImportExportHistoryWindow()) { DataContext = vm };
 
     private static void Render(Window window, double width, double height, string path)
     {

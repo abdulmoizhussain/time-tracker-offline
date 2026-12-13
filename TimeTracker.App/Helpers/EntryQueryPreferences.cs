@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using TimeTracker.Core.Diagnostics;
 using TimeTracker.Core.Models;
 
 namespace TimeTracker.App.Helpers;
@@ -36,6 +37,7 @@ public sealed record EntryQueryPreferences
 
     public static async Task<EntryQueryPreferences> LoadAsync(string path)
     {
+        if (!Path.Exists(path)) return new();
         try
         {
             var result = JsonSerializer.Deserialize<EntryQueryPreferences>(await File.ReadAllTextAsync(path));
@@ -43,6 +45,7 @@ public sealed record EntryQueryPreferences
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
+            ExceptionLog.Write(ex, "Load entry list preferences");
             return new();
         }
     }

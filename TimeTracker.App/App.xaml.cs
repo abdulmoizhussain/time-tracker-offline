@@ -1,6 +1,5 @@
 using System.IO;
 using System.Security.Principal;
-using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Extensions.Configuration;
@@ -12,6 +11,7 @@ using TimeTracker.App.Helpers;
 using TimeTracker.App.Services;
 using TimeTracker.Core.Configuration;
 using TimeTracker.Core.Contracts;
+using TimeTracker.Core.Diagnostics;
 using TimeTracker.Data;
 using SystemColors = System.Windows.SystemColors;
 
@@ -24,7 +24,6 @@ public partial class App : System.Windows.Application
     private RegisteredWaitHandle? _anyActivateWait;
     private bool _activationRequested;
     private IHost? _host;
-    private static string _dataDirectory = AppStoragePaths.DataRoot(new StorageOptions());
 
 
     public App()
@@ -109,8 +108,8 @@ public partial class App : System.Windows.Application
 
         var paths = AppStoragePaths.Resolve(runtimeOptions.Storage, AppContext.BaseDirectory,
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), e.Args);
-        _dataDirectory = paths.DataDirectory;
         var databasePath = paths.DatabasePath;
+        ExceptionLog.DirectoryPath = Path.GetDirectoryName(databasePath) ?? paths.DataDirectory;
         try
         {
             if (paths.LegacyDatabasePath is not null)
@@ -118,7 +117,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            LogException(ex, "Database migration");
+            ExceptionLog.Write(ex, "Database migration");
             System.Windows.MessageBox.Show(
                 $"Your existing database could not be copied to the new data folder. TimeTracker will close so it does not start with an empty database. Your original files have been kept.\n\n{ex.Message}",
                 "TimeTracker data migration", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -131,7 +130,8 @@ public partial class App : System.Windows.Application
             {
                 services.AddSingleton(runtimeOptions);
                 services.AddSingleton(new SqliteConnectionFactory(databasePath));
-                services.AddSingleton<TimeEntryRepository>();
+                services.AddSingleton(provider => new TimeEntryRepository(provider.GetRequiredService<SqliteConnectionFactory>(),
+                    WindowsSessionHistory.GetComputerId()));
                 services.AddSingleton<ITimeEntryRepository>(provider => provider.GetRequiredService<TimeEntryRepository>());
                 services.AddSingleton<IScreenSessionEventRepository>(provider => provider.GetRequiredService<TimeEntryRepository>());
                 services.AddSingleton<IJiraUploadRepository, JiraUploadRepository>();
@@ -144,12 +144,10 @@ public partial class App : System.Windows.Application
                 services.AddTransient<JiraUploadViewModel>();
                 services.AddTransient<JiraUploadWindow>();
                 services.AddSingleton<MainViewModel>();
-                services.AddSingleton<ScreenEventsViewModel>();
+                services.AddSingleton<WindowsSessionHistory>();
+                services.AddTransient<ScreenEventsViewModel>();
+                services.AddTransient<ScreenEventsWindow>();
                 services.AddSingleton<ImportExportHistoryViewModel>();
-                services.AddSingleton<ScreenEventsWindow>(provider => new ScreenEventsWindow
-                {
-                    DataContext = provider.GetRequiredService<ScreenEventsViewModel>()
-                });
                 services.AddSingleton<ImportExportHistoryWindow>(provider => new ImportExportHistoryWindow
                 {
                     DataContext = provider.GetRequiredService<ImportExportHistoryViewModel>()
@@ -157,7 +155,6 @@ public partial class App : System.Windows.Application
                 services.AddSingleton<MainWindow>(provider =>
                 {
                     var window = new MainWindow(
-                        provider.GetRequiredService<ScreenEventsWindow>(),
                         provider.GetRequiredService<ImportExportHistoryWindow>())
                     {
                         DataContext = provider.GetRequiredService<MainViewModel>()
@@ -210,7 +207,7 @@ public partial class App : System.Windows.Application
     {
         if (MainWindow is not TimeTracker.App.MainWindow mainWindow) return;
         try { await mainWindow.RecordSystemShutdownAsync(); }
-        catch (Exception ex) { LogException(ex, "Shutdown timer checkpoint"); }
+        catch (Exception ex) { ExceptionLog.Write(ex, "Shutdown timer checkpoint"); }
     }
 
     private async void OnExit(object sender, ExitEventArgs e)
@@ -229,32 +226,9 @@ public partial class App : System.Windows.Application
 
     }
 
-    private static void LogException(Exception exception, string source)
-    {
-        try
-        {
-            Directory.CreateDirectory(_dataDirectory);
-            var logPath = Path.Combine(_dataDirectory, "TimeTracker.error.log");
-            var builder = new StringBuilder();
-            builder.AppendLine($"[{DateTime.UtcNow:O}] Unhandled exception from {source}");
-            builder.AppendLine(exception.ToString());
-            if (exception.InnerException is not null)
-            {
-                builder.AppendLine("--- Inner Exception ---");
-                builder.AppendLine(exception.InnerException.ToString());
-            }
-            builder.AppendLine();
-            File.AppendAllText(logPath, builder.ToString());
-        }
-        catch
-        {
-            // ignored
-        }
-    }
-
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        LogException(e.Exception, "Dispatcher");
+        ExceptionLog.Write(e.Exception, "Unhandled WPF dispatcher exception");
         e.Handled = true;
         Shutdown();
     }
@@ -263,13 +237,13 @@ public partial class App : System.Windows.Application
     {
         if (e.ExceptionObject is Exception ex)
         {
-            LogException(ex, "AppDomain");
+            ExceptionLog.Write(ex, "Unhandled application exception");
         }
     }
 
     private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        LogException(e.Exception, "TaskScheduler");
+        ExceptionLog.Write(e.Exception, "Unobserved background task exception");
         e.SetObserved();
     }
 

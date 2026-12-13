@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TimeTracker.App.Helpers;
+using TimeTracker.Core.Diagnostics;
 using TimeTracker.Core.Models;
 
 namespace TimeTracker.App.ViewModels;
@@ -106,7 +107,7 @@ public sealed partial class EditEntryViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Trace.WriteLine($"Edit entry description suggestions: {ex}");
+            ExceptionLog.Write(ex, "Load description suggestions in Edit entry");
         }
     }
 
@@ -182,6 +183,7 @@ public sealed partial class EditEntryViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            ExceptionLog.Write(ex, "Save an edited time entry");
             Error = $"Could not save this entry: {ex.Message}";
         }
         finally { IsSaving = false; }

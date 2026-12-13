@@ -1,0 +1,23 @@
+<Window x:Class="TimeTracker.App.SessionEntryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="New time entry" Width="540" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Style="{StaticResource ScaledWindowStyle}">
+    <Border Style="{StaticResource SurfaceStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock Text="New time entry" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10" />
+            <TextBlock x:Name="StartText" TextWrapping="Wrap" />
+            <TextBlock x:Name="EndText" TextWrapping="Wrap" Margin="0,3,0,0" />
+            <TextBlock x:Name="DurationText" TextWrapping="Wrap" Margin="0,3,0,12" />
+            <TextBlock Text="Description" Style="{StaticResource FieldLabel}" />
+            <TextBox x:Name="DescriptionTextBox" AutomationProperties.Name="Entry description"
+                     AutomationProperties.AutomationId="SessionEntryDescription" TextChanged="OnDescriptionChanged" />
+            <TextBlock x:Name="ErrorText" Style="{StaticResource InlineError}" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                <Button x:Name="SaveButton" Content="Save" IsDefault="True" IsEnabled="False" Click="OnSaveClick"
+                        Style="{StaticResource PrimaryButtonStyle}" />
+                <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Margin="8,0,0,0" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

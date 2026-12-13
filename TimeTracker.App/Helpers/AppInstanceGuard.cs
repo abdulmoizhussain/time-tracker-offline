@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using TimeTracker.Core.Diagnostics;
 
 namespace TimeTracker.App.Helpers;
 
@@ -32,7 +33,11 @@ public sealed class AppInstanceGuard : IDisposable
         try
         {
             try { acquired = admission.WaitOne(TimeSpan.FromSeconds(10)); }
-            catch (AbandonedMutexException) { acquired = true; }
+            catch (AbandonedMutexException ex)
+            {
+                ExceptionLog.Write(ex, "Recover an abandoned app startup mutex");
+                acquired = true;
+            }
             if (!acquired) throw new TimeoutException("Another TimeTracker launch is still being initialized. Please try again.");
 
             // This mutex is a presence marker, not an owned lock: disposal can occur on any thread.

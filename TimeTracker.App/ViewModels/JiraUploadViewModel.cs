@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TimeTracker.App.Services;
 using TimeTracker.Core.Contracts;
+using TimeTracker.Core.Diagnostics;
 using TimeTracker.Core.Models;
 
 namespace TimeTracker.App.ViewModels;
@@ -75,7 +76,11 @@ public sealed partial class JiraUploadViewModel(
             }
             await RefreshHistoryAsync();
         }
-        catch (Exception) { ErrorText = "Could not load Jira settings or history. Close this window and try again."; }
+        catch (Exception ex)
+        {
+            ExceptionLog.Write(ex, "Load Jira connection settings and upload history");
+            ErrorText = "Could not load Jira settings or history. Close this window and try again.";
+        }
         finally { IsBusy = false; }
     }
 
@@ -94,7 +99,7 @@ public sealed partial class JiraUploadViewModel(
         try { token = JiraCredentials.Unprotect(protectedToken); }
         catch (Exception ex) when (ex is CryptographicException or FormatException)
         {
-            throw new ArgumentException("The saved token cannot be opened by this Windows user. Enter a replacement token.");
+            throw new ArgumentException("The saved token cannot be opened by this Windows user. Enter a replacement token.", ex);
         }
         await uploadRepository.SaveSettingsAsync(new() { Domain = domain, Email = email, ProtectedToken = protectedToken });
         Domain = domain;
@@ -119,8 +124,16 @@ public sealed partial class JiraUploadViewModel(
             await SaveConnectionAsync();
             StatusText = "Connection settings saved. Uploading will use these settings.";
         }
-        catch (ArgumentException ex) { ErrorText = ex.Message; }
-        catch (Exception) { ErrorText = "Could not save Jira settings. Check that the database is writable."; }
+        catch (ArgumentException ex)
+        {
+            ExceptionLog.Write(ex, "Validate Jira connection settings", text => Safe(text, TokenDraft));
+            ErrorText = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            ExceptionLog.Write(ex, "Save Jira connection settings", text => Safe(text, TokenDraft));
+            ErrorText = "Could not save Jira settings. Check that the database is writable.";
+        }
         finally { IsBusy = false; }
     }
 
@@ -142,8 +155,16 @@ public sealed partial class JiraUploadViewModel(
             StatusText = $"{TotalCount} completed entries · {DurationFormatter.HoursMinutes(seconds)}. Ready to upload.";
             if (TotalCount == 0) StatusText = "No completed entries in this date range.";
         }
-        catch (ArgumentException ex) { ErrorText = ex.Message; }
-        catch (Exception) { ErrorText = "Could not load entries for this date range."; }
+        catch (ArgumentException ex)
+        {
+            ExceptionLog.Write(ex, "Validate the Jira review date range");
+            ErrorText = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            ExceptionLog.Write(ex, "Load time entries for Jira review");
+            ErrorText = "Could not load entries for this date range.";
+        }
         finally { IsBusy = false; }
     }
 
@@ -225,9 +246,14 @@ public sealed partial class JiraUploadViewModel(
             }
             batch.Status = _stopRequested ? "Stopped" : batch.FailedCount > 0 ? "Completed with failures" : "Completed";
         }
-        catch (ArgumentException ex) { ErrorText = ex.Message; }
-        catch (Exception)
+        catch (ArgumentException ex)
         {
+            ExceptionLog.Write(ex, "Validate the Jira upload", text => Safe(Safe(text, token), TokenDraft));
+            ErrorText = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            ExceptionLog.Write(ex, "Upload time entries to Jira", text => Safe(Safe(text, token), TokenDraft));
             ErrorText = batch is { Id: > 0 }
                 ? "Upload interrupted by a local error. Check history and Jira before trying again."
                 : "Could not start upload. Check connection settings and database/log directory access.";
@@ -245,19 +271,31 @@ public sealed partial class JiraUploadViewModel(
             {
                 batch.CompletedUtc = DateTime.UtcNow;
                 try { await uploadRepository.UpdateHistoryAsync(batch); historySaved = true; }
-                catch (Exception) { ErrorText += " Could not save final history; check Jira before retrying."; }
+                catch (Exception ex)
+                {
+                    ExceptionLog.Write(ex, "Save the final Jira upload history", text => Safe(text, token));
+                    ErrorText += " Could not save final history; check Jira before retrying.";
+                }
                 try
                 {
                     await log.WriteAsync("info", $"Processing Summary: {batch.Status}. Total: {batch.TotalCount}; successful: {batch.SuccessCount}; failed: {batch.FailedCount}; not attempted: {batch.TotalCount - batch.SuccessCount - batch.FailedCount}.");
                     if (failures.Length > 0) await log.WriteAsync("warn", Safe("Failed Entries:\n" + failures, token));
                 }
-                catch (Exception) { ErrorText += " Could not write the final upload log."; }
+                catch (Exception ex)
+                {
+                    ExceptionLog.Write(ex, "Write the final Jira upload log", text => Safe(text, token));
+                    ErrorText += " Could not write the final upload log.";
+                }
                 StatusText = $"{batch.Status}: {batch.SuccessCount} uploaded, {batch.FailedCount} failed, {batch.TotalCount - batch.SuccessCount - batch.FailedCount} not attempted.";
                 if (!historySaved) StatusText += " History could not be fully saved.";
             }
             if (batch is { Id: > 0 }) FailedEntriesText = Safe(failures.ToString(), token);
             try { await RefreshHistoryAsync(); }
-            catch (Exception) { ErrorText += " Could not refresh upload history."; }
+            catch (Exception ex)
+            {
+                ExceptionLog.Write(ex, "Refresh Jira upload history", text => Safe(text, token));
+                ErrorText += " Could not refresh upload history.";
+            }
             IsUploading = false;
             IsBusy = false;
         }

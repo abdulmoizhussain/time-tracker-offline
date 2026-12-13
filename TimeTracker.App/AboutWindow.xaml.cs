@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using TimeTracker.Core.Contracts;
+using TimeTracker.Core.Diagnostics;
 
 namespace TimeTracker.App;
 
@@ -27,8 +28,9 @@ public partial class AboutWindow : Window
             var dbVersion = await repository.GetDatabaseVersionAsync().ConfigureAwait(true);
             DatabaseVersionText = $"Database version: {dbVersion}";
         }
-        catch
+        catch (Exception ex)
         {
+            ExceptionLog.Write(ex, "Read the database version for About");
             DatabaseVersionText = "Database version: Unknown";
         }
 

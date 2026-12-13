@@ -11,25 +11,106 @@
         Style="{StaticResource ScaledWindowStyle}">
     <Window.Resources>
         <conv:DateGroupLabelConverter x:Key="DateGroupLabelConverter" />
+        <Style x:Key="CompactButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}">
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="MinHeight" Value="22" />
+        </Style>
+        <Style x:Key="ReservedInlineError" TargetType="TextBlock" BasedOn="{StaticResource InlineError}">
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Hidden" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
-    <Border Style="{StaticResource SurfaceStyle}" Margin="16"><Grid>
+    <Border Style="{StaticResource SurfaceStyle}" Margin="16,4" Padding="16,0"><Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBlock Text="Screen Lock/Unlock History" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
-            <Button Content="Refresh" Command="{Binding RefreshCommand}" Padding="16,4" Margin="16,0,0,0" />
+        <StackPanel Grid.Row="0" Margin="0,0,0,2">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshCommand}"
+                        Style="{StaticResource CompactButtonStyle}" AutomationProperties.AutomationId="RefreshScreenEvents" />
+                <TextBlock Text="Screen Lock/Unlock History" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+            </DockPanel>
+            <ProgressBar Height="2" AutomationProperties.Name="Loading session events"
+                         IsIndeterminate="{Binding IsBusy}">
+                <ProgressBar.Style>
+                    <Style TargetType="ProgressBar">
+                        <Setter Property="Visibility" Value="Hidden" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ProgressBar.Style>
+            </ProgressBar>
+            <TextBlock Text="{Binding WindowsWarning}" Style="{StaticResource ReservedInlineError}" />
+            <TextBlock Text="{Binding Error}" Style="{StaticResource ReservedInlineError}" />
         </StackPanel>
 
-        <ListView Grid.Row="1" ItemsSource="{Binding Events}">
+        <Border Grid.Row="1" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,2">
+            <DockPanel>
+                <Button DockPanel.Dock="Left" Content="New time entry" Click="OnCreateEntryClick" IsEnabled="{Binding CanCreateEntry}"
+                        VerticalAlignment="Center" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Padding="6,0" MinHeight="22" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Start" Margin="0,0,8,0" FontWeight="SemiBold" />
+                    <TextBlock Grid.Column="1" Text="{Binding StartText}" TextWrapping="Wrap" />
+                    <TextBlock Grid.Row="1" Text="End" Margin="0,0,8,0" FontWeight="SemiBold" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding EndText}" TextWrapping="Wrap" />
+                    <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding RangeStatusText}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource ReservedInlineError}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanCreateEntry}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <ListView Grid.Row="2" ItemsSource="{Binding Events}" AutomationProperties.AutomationId="ScreenEventsList">
             <ListView.View>
                 <GridView>
-                    <GridViewColumn Header="ID" Width="60" DisplayMemberBinding="{Binding Id}" />
-                    <GridViewColumn Header="Time" Width="200" DisplayMemberBinding="{Binding OccurredLocal, StringFormat='{}{0:g}'}" />
-                    <GridViewColumn Header="Event" Width="150" DisplayMemberBinding="{Binding EventType}" />
+                    <GridViewColumn Header="ID" Width="50" DisplayMemberBinding="{Binding Id}" />
+                    <GridViewColumn Header="Time" Width="210" DisplayMemberBinding="{Binding OccurredLocal, StringFormat='{}{0:MMM d, yyyy HH:mm:ss}'}" />
+                    <GridViewColumn Header="Event" Width="95" DisplayMemberBinding="{Binding EventType}" />
+                    <GridViewColumn Header="Time entry" Width="158">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Set start" Margin="0,0,6,0" Style="{StaticResource CompactButtonStyle}"
+                                            Command="{Binding DataContext.PickStartCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                            CommandParameter="{Binding}" AutomationProperties.AutomationId="PickHistoryStart" />
+                                    <Button Content="Set end" Style="{StaticResource CompactButtonStyle}"
+                                            Command="{Binding DataContext.PickEndCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                            CommandParameter="{Binding}" AutomationProperties.AutomationId="PickHistoryEnd" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
                 </GridView>
             </ListView.View>
             <ListView.GroupStyle>
@@ -39,13 +120,19 @@
                             <TextBlock Text="{Binding Name, Converter={StaticResource DateGroupLabelConverter}}"
                                        FontWeight="Bold"
                                        FontSize="14"
-                                       Margin="4,8,0,4" />
+                                       Margin="4,2,0,0" />
                         </DataTemplate>
                     </GroupStyle.HeaderTemplate>
                 </GroupStyle>
             </ListView.GroupStyle>
         </ListView>
 
-        <TextBlock Grid.Row="2" Text="{Binding SummaryText}" Margin="0,8,0,0" />
+        <DockPanel Grid.Row="3" Margin="0,2,0,0">
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,8,0">
+                <Button Content="Newer" Command="{Binding NewerPageCommand}" Style="{StaticResource CompactButtonStyle}" Margin="0,0,6,0" />
+                <Button Content="Older" Command="{Binding OlderPageCommand}" Style="{StaticResource CompactButtonStyle}" />
+            </StackPanel>
+            <TextBlock Text="{Binding SummaryText}" VerticalAlignment="Center" />
+        </DockPanel>
     </Grid></Border>
 </Window>

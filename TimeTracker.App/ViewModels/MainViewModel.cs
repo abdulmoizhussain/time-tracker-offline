@@ -12,6 +12,7 @@ using Microsoft.Win32;
 using TimeTracker.App.Helpers;
 using TimeTracker.Core.Configuration;
 using TimeTracker.Core.Contracts;
+using TimeTracker.Core.Diagnostics;
 using TimeTracker.Core.Models;
 
 namespace TimeTracker.App.ViewModels;
@@ -51,6 +52,7 @@ public sealed partial class MainViewModel : ObservableObject
     private DateTime _weekStart = EntryWeek.Start(DateTime.Today);
     private DateTime _oldestWeek = EntryWeek.Start(DateTime.Today);
     private DateTime _newestWeek = EntryWeek.Start(DateTime.Today);
+    private DateTime _manualDateDefault = DateTime.Today;
     private CancellationTokenSource? _entriesLoadCancellation;
     private string? _entryPreferencesPath;
     private readonly SemaphoreSlim _preferencesGate = new(1, 1);
@@ -331,12 +333,13 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            ExceptionLog.Write(ex, "Save entry list preferences");
             EntryPreferencesError = $"Could not save list preferences: {ex.Message}";
         }
         finally { _preferencesGate.Release(); }
     }
 
-    private async Task LoadEntriesAsync(bool resetPage = false)
+    private async Task LoadEntriesAsync(bool resetPage = false, DateTime? savedDate = null)
     {
         _entriesLoadCancellation?.Cancel();
         var cancellation = new CancellationTokenSource();
@@ -346,7 +349,7 @@ public sealed partial class MainViewModel : ObservableObject
         var filter = _activeFilter;
         var sort = _activeSort;
         var descending = _activeDescending;
-        var requestedWeek = _weekStart;
+        var requestedWeek = savedDate.HasValue && !filter.IsActive ? EntryWeek.Start(savedDate.Value) : _weekStart;
         try
         {
             var bounds = await _repository.GetEntryDateBoundsAsync(filter, cancellation.Token);
@@ -382,12 +385,14 @@ public sealed partial class MainViewModel : ObservableObject
                 EntryPageSummary += " · No matching entries in this week.";
             }
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (cancellation.IsCancellationRequested)
         {
             // A newer refresh owns the list now.
+            ExceptionLog.Write(ex, "Cancel superseded entry list refresh");
         }
         catch (Exception ex)
         {
+            ExceptionLog.Write(ex, "Load the entry list");
             if (_entriesLoadCancellation == cancellation)
             {
                 EntryQueryError = $"Could not load entries: {ex.Message}";
@@ -533,7 +538,11 @@ public sealed partial class MainViewModel : ObservableObject
         await LoadEntriesAsync().ConfigureAwait(true);
         UpdateRunningDisplay();
         try { await CaptureTimerInterruptionAsync(TimerInterruptionReason.LastSeen, DateTime.UtcNow); }
-        catch (Exception ex) { TimerError = $"The timer started, but recovery information could not be saved: {ex.Message}"; }
+        catch (Exception ex)
+        {
+            ExceptionLog.Write(ex, "Save the initial timer recovery checkpoint");
+            TimerError = $"The timer started, but recovery information could not be saved: {ex.Message}";
+        }
     }
 
     [RelayCommand]
@@ -576,7 +585,11 @@ public sealed partial class MainViewModel : ObservableObject
         {
             _checkpointSaving = true;
             try { await CaptureTimerInterruptionAsync(TimerInterruptionReason.LastSeen, DateTime.UtcNow); }
-            catch (Exception ex) { TimerError = $"Could not save timer recovery information: {ex.Message}"; }
+            catch (Exception ex)
+            {
+                ExceptionLog.Write(ex, "Save a periodic timer recovery checkpoint");
+                TimerError = $"Could not save timer recovery information: {ex.Message}";
+            }
             finally { _checkpointSaving = false; }
         }
     }
@@ -643,25 +656,33 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (IsEditMode && SelectedEntry is not null)
+        try
         {
-            var entry = SelectedEntry.ToModel();
-            entry.Description = description;
-            entry.DurationSeconds = (int)duration.TotalSeconds;
-            entry.StartUtc = startLocal.ToUniversalTime();
-            entry.EndUtc = endLocal.ToUniversalTime();
-            await _repository.UpdateEntryAsync(entry).ConfigureAwait(true);
-            CancelEdit();
+            if (IsEditMode && SelectedEntry is not null)
+            {
+                var entry = SelectedEntry.ToModel();
+                entry.Description = description;
+                entry.DurationSeconds = (int)duration.TotalSeconds;
+                entry.StartUtc = startLocal.ToUniversalTime();
+                entry.EndUtc = endLocal.ToUniversalTime();
+                await _repository.UpdateEntryAsync(entry);
+                CancelEdit();
+            }
+            else
+            {
+                await _repository.AddManualRangeEntryAsync(description, startLocal, endLocal);
+                ManualDescription = string.Empty;
+                ManualDuration = string.Empty;
+            }
         }
-        else
+        catch (Exception ex)
         {
-            await _repository.AddManualRangeEntryAsync(description, startLocal, endLocal).ConfigureAwait(true);
-            ManualDescription = string.Empty;
-            ManualDuration = string.Empty;
-            ManualStartDate = DateTime.Today;
+            ExceptionLog.Write(ex, "Save manual entry by duration");
+            ManualDurationError = $"Could not save this entry. See {ExceptionLog.FileName}.";
+            return;
         }
 
-        await LoadEntriesAsync().ConfigureAwait(true);
+        await LoadEntriesAsync(savedDate: startLocal.Date);
     }
 
     [RelayCommand]
@@ -685,8 +706,9 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        var startLocal = RangeStartDate.Value.Date + startTime;
-        var endLocal = RangeStartDate.Value.Date + endTime;
+        var selectedDate = DateTime.SpecifyKind(RangeStartDate.Value.Date, DateTimeKind.Unspecified);
+        var startLocal = selectedDate + startTime;
+        var endLocal = selectedDate + endTime;
 
         if (endLocal <= startLocal)
         {
@@ -702,26 +724,50 @@ public sealed partial class MainViewModel : ObservableObject
 
         var description = string.IsNullOrWhiteSpace(RangeDescription) ? DefaultTimerDescription : RangeDescription.Trim();
 
-        if (IsEditMode && SelectedEntry is not null)
+        try
         {
-            var entry = SelectedEntry.ToModel();
-            entry.Description = description;
-            entry.StartUtc = startLocal.ToUniversalTime();
-            entry.EndUtc = endLocal.ToUniversalTime();
-            entry.DurationSeconds = (int)(entry.EndUtc.Value - entry.StartUtc.Value).TotalSeconds;
-            await _repository.UpdateEntryAsync(entry).ConfigureAwait(true);
-            CancelEdit();
+            if (IsEditMode && SelectedEntry is not null)
+            {
+                var entry = SelectedEntry.ToModel();
+                entry.Description = description;
+                entry.StartUtc = startLocal.ToUniversalTime();
+                entry.EndUtc = endLocal.ToUniversalTime();
+                entry.DurationSeconds = (int)(entry.EndUtc.Value - entry.StartUtc.Value).TotalSeconds;
+                await _repository.UpdateEntryAsync(entry);
+                CancelEdit();
+            }
+            else
+            {
+                await _repository.AddManualRangeEntryAsync(description, startLocal, endLocal);
+                RangeDescription = string.Empty;
+                ManualStartTime = string.Empty;
+                ManualEndTime = string.Empty;
+            }
         }
-        else
+        catch (Exception ex)
         {
-            await _repository.AddManualRangeEntryAsync(description, startLocal, endLocal).ConfigureAwait(true);
-            RangeDescription = string.Empty;
-            RangeStartDate = DateTime.Today;
-            ManualStartTime = string.Empty;
-            ManualEndTime = string.Empty;
+            ExceptionLog.Write(ex, "Save manual entry by start and end time");
+            ManualRangeError = $"Could not save this entry. See {ExceptionLog.FileName}.";
+            return;
         }
 
-        await LoadEntriesAsync().ConfigureAwait(true);
+        await LoadEntriesAsync(savedDate: startLocal.Date);
+    }
+
+    internal void RefreshManualDateDefaults(DateTime today)
+    {
+        if (today == _manualDateDefault || IsEditMode) return;
+        if (ManualStartDate == _manualDateDefault && string.IsNullOrWhiteSpace(ManualDescription) &&
+            string.IsNullOrWhiteSpace(ManualDuration)) ManualStartDate = today;
+        if (RangeStartDate == _manualDateDefault && string.IsNullOrWhiteSpace(RangeDescription) &&
+            string.IsNullOrWhiteSpace(ManualStartTime) && string.IsNullOrWhiteSpace(ManualEndTime)) RangeStartDate = today;
+        _manualDateDefault = today;
+    }
+
+    internal async Task SaveSessionEntryAsync(string description, IReadOnlyList<(DateTime StartUtc, DateTime EndUtc)> ranges)
+    {
+        await Task.Run(() => _repository.AddManualRangeEntriesAsync(description, ranges));
+        await LoadEntriesAsync(savedDate: ranges[0].StartUtc.ToLocalTime().Date);
     }
 
     [RelayCommand]
@@ -910,6 +956,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            ExceptionLog.Write(ex, "Import time entries");
             MessageBox.Show($"Import failed: {ex.Message}", "Import", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -927,6 +974,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            ExceptionLog.Write(ex, "Load time entries for export");
             MessageBox.Show($"Could not load entries for export: {ex.Message}", "Export", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
@@ -993,6 +1041,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            ExceptionLog.Write(ex, "Export time entries");
             MessageBox.Show($"Export failed: {ex.Message}", "Export", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -1203,7 +1252,7 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             // A failed optional suggestion query must not prevent typing or create an unobserved task failure.
-            System.Diagnostics.Trace.WriteLine($"Description suggestions: {ex}");
+            ExceptionLog.Write(ex, "Load description suggestions");
         }
     }
     private void LoadDefaultTimerDescription()
@@ -1222,9 +1271,9 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // ignored
+            ExceptionLog.Write(ex, "Load the default timer description");
         }
 
         DefaultTimerDescription = _options.Timer.DefaultDescription;
@@ -1245,9 +1294,9 @@ public sealed partial class MainViewModel : ObservableObject
             var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(path, json);
         }
-        catch
+        catch (Exception ex)
         {
-            // ignored
+            ExceptionLog.Write(ex, "Save the default timer description");
         }
     }
 

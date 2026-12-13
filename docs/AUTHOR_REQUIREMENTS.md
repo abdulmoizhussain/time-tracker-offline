@@ -901,6 +901,78 @@ Relationship: extends AR-048/049's Jira connection settings and replacement-toke
 
 Implementation notes (agent decisions): place a Create a Jira API token hyperlink and explanatory message beside the token field. Open Atlassian's official `https://id.atlassian.com/manage-profile/security/api-tokens` page in the default browser, without passing credentials. Ask users to sign in with the Jira email entered above, choose Create API token without scopes for the existing organization-domain API integration, then copy/paste the token and save. Verified the destination and token-type guidance against [Atlassian Support](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/). Show a fallback URL in the window if browser launch fails.
 
+## AR-052 — History reopen, manual dates, and time entries from session events
+
+Recorded: 2026-12-13 (Asia/Karachi). Source: author message in the current development conversation.
+
+Author's original request (verbatim excerpts, omitting the introduction and closing):
+
+> 1. when i attempt to open the `show/hid lock/unlock history` window, it usually crashes. so need to fix this. -- throughout the application if you are dissolving any exceptions, pls log every exception so i can report back scenario to you. currently i cannot find any logs for this to provide to you.
+> 2. The manual entry options `By duration` & `By start and end time` usually enters wrong date. so need to fix this as well.
+> 3. 3rd one is a feature -- where we need to add pagination in the Lock/Unlock History window. if we are not saving these entries in the DB then we need to save the entries in the DB, but keep those DB entries segregated through PC/ComputerName in its table, so whenever someone tries to port the DB these entries won't open in the other PC because they were made in some other PC. and for the windows command that you will execute to fetch the sign-in & sign-out times to fill into the DB-that command will only fetch of last 4 days only, so that the command result is not so heavy, and upon saving the results in DB each time you will have to take how your going to ignore the entries if someone opens the window multiple times in a day.. now coming to the actual feature we need to build in this screen, i want something/button where by clicking i should be able to launch a popup for a new time log entry b/w 2 lock & unlock time entries. i should be able pick any lock & unlock events time for the new entry, because i dont want to enter the time manually, bcoz for example i just want to pick the duration of a lock & unlock event where i may have for a physical meeting or pair programming whose time entry i need to enter.
+
+Context (agent observations): The attached screenshot shows an existing dated history grid with Lock and Unlock rows. Marks between rows illustrate the ranges the author wants to select.
+
+Relationship: extends AR-002/AR-020/AR-044/AR-045 and backlog item 25. Manual form dates continue to apply to each form independently. Event ranges spanning midnight are split so their time is assigned to the corresponding local dates.
+
+Implementation notes (agent decisions): Use 50-row pages and let the user set each endpoint independently across pages. Query Windows Event Log directly for the preceding 96 hours using the account SID. Store the computer name and a Windows machine identifier in SQLite. Preserve legacy rows with unknown provenance without assigning them to a computer. Deduplicate imported records by event identity and reconcile a matching live lock/unlock notification within five seconds. Keep the selected manual dates after saving. Write error details beside the database with a LocalAppData fallback.
+
+## AR-053 — Choose start and end from history rows
+
+Recorded: 2026-12-13 (Asia/Karachi). Source: author message in the current development conversation.
+
+Author's original request (verbatim):
+
+> pls move the start/end time picker buttons in each row instead of separately below the list view area. it will be easier to pick from within each row\..
+
+Relationship: refines the history selection workflow in AR-052.
+
+Implementation notes (agent decisions): Each button uses the event in its own row. The chosen times remain visible below the list while paging.
+
+## AR-054 — Move new time entry above the history list
+
+Recorded: 2026-12-13 (Asia/Karachi). Source: author message in the current development conversation.
+
+Author's original request (verbatim):
+
+> move the New time entry section on the top and the listview section below it.
+
+Relationship: changes the placement of the selected times described in AR-053.
+
+## AR-055 — Keep the history list in place when errors change
+
+Recorded: 2026-12-14 (Asia/Karachi). Source: author message with a screenshot of the Screen Lock/Unlock History window.
+
+Author's original request (verbatim):
+
+> in this view whenever the error comes and goes, it disrupt the position of the listview below it. make the space constant of that area regardless of if there is any error msgs there or not.
+
+Relationship: refines the above-list layout from AR-054.
+
+## AR-056 — Left-align history controls and tighten spacing
+
+Recorded: 2026-12-14 (Asia/Karachi). Source: author message in the current development conversation.
+
+Author's original request (verbatim):
+
+> move the new time entry button to the left side, instead of right side.
+> reduce the vertical paddings to the minimum.
+> also move the newer/older buttons to the left.
+
+Relationship: refines the Lock/Unlock History layout from AR-054 and preserves the stable message space specified in AR-055.
+
+## AR-057 — Show the duration of a valid history range
+
+Recorded: 2026-12-14 (Asia/Karachi). Source: author message in the current development conversation.
+
+Author's original request (verbatim):
+
+> when the start time and end time criteria matches also calculate & display the total duration it makes up.
+
+Relationship: extends the history selection workflow in AR-052 and uses the reserved message space from AR-055.
+
+Implementation notes (agent decisions): Show the total using the same whole-second timestamps as the New time entry dialog. Put it in the range status line above the list.
+
 ## Maintenance rules
 
 1. Append new author feature requirements and meaningful corrections as new entries with stable IDs (`AR-010`, `AR-011`, ...). Include source context and a recording date; claim an original message date only when known.

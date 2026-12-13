@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using TimeTracker.Core.Diagnostics;
 
 namespace TimeTracker.Data;
 
@@ -22,7 +23,11 @@ public static class LegacyDatabaseMigration
         try
         {
             try { acquired = admission.WaitOne(TimeSpan.FromSeconds(30)); }
-            catch (AbandonedMutexException) { acquired = true; }
+            catch (AbandonedMutexException ex)
+            {
+                ExceptionLog.Write(ex, "Recover an abandoned storage migration mutex");
+                acquired = true;
+            }
             if (!acquired) throw new TimeoutException("Another TimeTracker copy is migrating this database. Please try again.");
             cancellationToken.ThrowIfCancellationRequested();
             if (File.Exists(destinationPath) || !File.Exists(sourcePath)) return false;

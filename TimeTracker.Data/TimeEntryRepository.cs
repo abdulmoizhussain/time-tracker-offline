@@ -7,14 +7,21 @@ using TimeTracker.Core.Models;
 
 namespace TimeTracker.Data;
 
-public sealed class TimeEntryRepository : ITimeEntryRepository, IScreenSessionEventRepository
+public sealed partial class TimeEntryRepository : ITimeEntryRepository, IScreenSessionEventRepository
 {
     private readonly SqliteConnectionFactory _connectionFactory;
+    private readonly string _computerName;
+    private readonly string? _computerId;
 
-    public TimeEntryRepository(SqliteConnectionFactory connectionFactory)
+    public TimeEntryRepository(SqliteConnectionFactory connectionFactory, string? computerId, string? computerName = null)
     {
         _connectionFactory = connectionFactory;
+        _computerId = computerId;
+        _computerName = computerName ?? Environment.MachineName;
     }
+
+    public TimeEntryRepository(SqliteConnectionFactory connectionFactory)
+        : this(connectionFactory, Environment.MachineName) { }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -60,6 +67,11 @@ public sealed class TimeEntryRepository : ITimeEntryRepository, IScreenSessionEv
         if (version < 4)
         {
             await JiraUploadRepository.ApplyMigrationAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (version < 5)
+        {
+            await ApplySessionEventsMigrationAsync(connection, cancellationToken).ConfigureAwait(false);
         }
 
         const string effectiveDateIndexSql = """
@@ -245,30 +257,15 @@ public sealed class TimeEntryRepository : ITimeEntryRepository, IScreenSessionEv
         return id;
     }
 
+    private const string InsertManualRangeSql = """
+        INSERT INTO TimeEntries (Description, StartUtc, EndUtc, DurationSeconds, IsRunning, CreatedUtc, UpdatedUtc)
+        VALUES (@Description, @StartUtc, @EndUtc, @DurationSeconds, 0, @CreatedUtc, @UpdatedUtc);
+        """;
+
     public async Task<int> AddManualRangeEntryAsync(string description, DateTime startLocal, DateTime endLocal, CancellationToken cancellationToken = default)
     {
-        const string sql = """
-            INSERT INTO TimeEntries (Description, StartUtc, EndUtc, DurationSeconds, IsRunning, CreatedUtc, UpdatedUtc)
-            VALUES (@Description, @StartUtc, @EndUtc, @DurationSeconds, @IsRunning, @CreatedUtc, @UpdatedUtc);
-            SELECT last_insert_rowid();
-            """;
-
-        var startUtc = startLocal.ToUniversalTime();
-        var endUtc = endLocal.ToUniversalTime();
-        var duration = (int)(endUtc - startUtc).TotalSeconds;
-        var now = DateTime.UtcNow;
-
-        var parameters = new
-        {
-            Description = description,
-            StartUtc = ToUtcString(startUtc),
-            EndUtc = ToUtcString(endUtc),
-            DurationSeconds = duration,
-            IsRunning = 0,
-            CreatedUtc = ToUtcString(now),
-            UpdatedUtc = ToUtcString(now)
-        };
-
+        const string sql = InsertManualRangeSql + " SELECT last_insert_rowid();";
+        var parameters = ManualRangeParameters(description, startLocal.ToUniversalTime(), endLocal.ToUniversalTime(), DateTime.UtcNow);
         using var connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         var id = await connection.ExecuteScalarAsync<int>(
@@ -276,6 +273,31 @@ public sealed class TimeEntryRepository : ITimeEntryRepository, IScreenSessionEv
             .ConfigureAwait(false);
         return id;
     }
+
+    public async Task AddManualRangeEntriesAsync(string description, IReadOnlyList<(DateTime StartUtc, DateTime EndUtc)> ranges,
+        CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+        foreach (var (start, end) in ranges)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(InsertManualRangeSql, ManualRangeParameters(description, start, end, now),
+                transaction, cancellationToken: cancellationToken)).ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static object ManualRangeParameters(string description, DateTime startUtc, DateTime endUtc, DateTime now) => new
+    {
+        Description = description,
+        StartUtc = ToUtcString(startUtc),
+        EndUtc = ToUtcString(endUtc),
+        DurationSeconds = (int)(endUtc - startUtc).TotalSeconds,
+        CreatedUtc = ToUtcString(now),
+        UpdatedUtc = ToUtcString(now)
+    };
 
     public async Task UpdateEntryAsync(TimeEntry entry, CancellationToken cancellationToken = default)
     {
@@ -561,13 +583,13 @@ public sealed class TimeEntryRepository : ITimeEntryRepository, IScreenSessionEv
     {
         const string sql = """
             DELETE FROM TimeEntries;
-            DELETE FROM ScreenSessionEvents;
+            DELETE FROM ScreenSessionEvents WHERE ComputerId = @ComputerId;
             DELETE FROM ImportExportHistory;
             """;
 
         using var connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await connection.ExecuteAsync(new CommandDefinition(sql, cancellationToken: cancellationToken))
+        await connection.ExecuteAsync(new CommandDefinition(sql, new { ComputerId = _computerId }, cancellationToken: cancellationToken))
             .ConfigureAwait(false);
     }
 
@@ -620,54 +642,6 @@ public sealed class TimeEntryRepository : ITimeEntryRepository, IScreenSessionEv
             .ConfigureAwait(false);
         return records.Select(ToModel).ToList();
     }
-
-    public async Task RecordSessionEventAsync(string eventType, DateTime occurredUtc, CancellationToken cancellationToken = default)
-    {
-        const string sql = """
-            INSERT INTO ScreenSessionEvents (EventType, OccurredUtc, CreatedUtc)
-            VALUES (@EventType, @OccurredUtc, @CreatedUtc);
-            """;
-
-        var now = DateTime.UtcNow;
-        var parameters = new
-        {
-            EventType = eventType,
-            OccurredUtc = ToUtcString(occurredUtc),
-            CreatedUtc = ToUtcString(now)
-        };
-
-        using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await connection.ExecuteAsync(new CommandDefinition(sql, parameters, cancellationToken: cancellationToken))
-            .ConfigureAwait(false);
-    }
-
-    public async Task<IReadOnlyList<ScreenSessionEvent>> GetRecentSessionEventsAsync(int take, CancellationToken cancellationToken = default)
-    {
-        const string sql = """
-            SELECT Id, EventType, OccurredUtc, CreatedUtc
-            FROM ScreenSessionEvents
-            ORDER BY OccurredUtc DESC
-            LIMIT @Take;
-            """;
-
-        using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        var events = await connection.QueryAsync<ScreenSessionEventDto>(
-            new CommandDefinition(sql, new { Take = take }, cancellationToken: cancellationToken))
-            .ConfigureAwait(false);
-        return events.Select(ToModel).ToList();
-    }
-
-    public async Task ClearAllSessionEventsAsync(CancellationToken cancellationToken = default)
-    {
-        const string sql = "DELETE FROM ScreenSessionEvents;";
-        using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await connection.ExecuteAsync(new CommandDefinition(sql, cancellationToken: cancellationToken))
-            .ConfigureAwait(false);
-    }
-
 
     private static string ToUtcString(DateTime value)
     {

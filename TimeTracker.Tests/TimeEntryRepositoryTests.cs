@@ -7,6 +7,13 @@ namespace TimeTracker.Tests;
 
 public sealed class TimeEntryRepositoryTests : IDisposable
 {
+    internal const string ResetSessionEventsToLegacySql = """
+        DROP INDEX IX_ScreenSessionEvents_Computer_Occurred;
+        DROP INDEX IX_ScreenSessionEvents_Computer_WindowsEvent;
+        ALTER TABLE ScreenSessionEvents DROP COLUMN WindowsEventKey;
+        ALTER TABLE ScreenSessionEvents DROP COLUMN ComputerId;
+        ALTER TABLE ScreenSessionEvents DROP COLUMN ComputerName;
+        """;
     private readonly string _databasePath;
     private readonly TimeEntryRepository _repository;
 
@@ -27,7 +34,7 @@ public sealed class TimeEntryRepositoryTests : IDisposable
     public async Task InitializeAsync_CreatesSchema()
     {
         var version = await _repository.GetDatabaseVersionAsync();
-        Assert.Equal(4, version);
+        Assert.Equal(5, version);
     }
 
     [Fact]
@@ -39,12 +46,12 @@ public sealed class TimeEntryRepositoryTests : IDisposable
         {
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE TimerInterruptions; PRAGMA user_version = 2;";
+            command.CommandText = ResetSessionEventsToLegacySql + " DROP TABLE TimerInterruptions; PRAGMA user_version = 2;";
             await command.ExecuteNonQueryAsync();
         }
         await _repository.InitializeAsync();
         await _repository.InitializeAsync();
-        Assert.Equal(4, await _repository.GetDatabaseVersionAsync());
+        Assert.Equal(5, await _repository.GetDatabaseVersionAsync());
         var after = (await _repository.GetRunningEntryAsync())!;
         Assert.Equal(before.StartUtc, after.StartUtc);
         Assert.Equal(before.CreatedUtc, after.CreatedUtc);
@@ -352,7 +359,68 @@ public sealed class TimeEntryRepositoryTests : IDisposable
         await _repository.RecordSessionEventAsync("Lock", DateTime.UtcNow);
         await _repository.ClearAllDataAsync();
         Assert.Empty(await _repository.GetRecentEntriesAsync(10));
-        Assert.Empty(await _repository.GetRecentSessionEventsAsync(10));
+        Assert.Empty((await _repository.GetSessionEventsPageAsync(0, 10)).Events);
+    }
+
+    [Fact]
+    public async Task HistoryUpgradeKeepsUnassignedRowsHiddenAndScopesPagesToTheComputer()
+    {
+        var factory = new SqliteConnectionFactory(_databasePath);
+        using (var connection = factory.CreateConnection())
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = ResetSessionEventsToLegacySql + """
+                 INSERT INTO ScreenSessionEvents (EventType, OccurredUtc, CreatedUtc)
+                 VALUES ('Lock', '2026-01-01T10:00:00.0000000Z', '2026-01-01T10:00:02.0000000Z');
+                 PRAGMA user_version = 4;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var original = new TimeEntryRepository(factory, "first-machine", "SAME-PC-NAME");
+        var other = new TimeEntryRepository(factory, "second-machine", "SAME-PC-NAME");
+        await original.InitializeAsync();
+        var time = new DateTime(2026, 1, 1, 11, 0, 0, DateTimeKind.Utc);
+        await original.RecordSessionEventAsync("Lock", time);
+        await original.RecordSessionEventAsync("Unlock", time);
+        await original.RecordSessionEventAsync("Lock", time.AddDays(-20));
+        await other.RecordSessionEventAsync("Unlock", time.AddDays(1));
+
+        var latest = await original.GetSessionEventsPageAsync(0, 2);
+        Assert.Equal(3, latest.TotalCount);
+        Assert.Equal(new[] { "Unlock", "Lock" }, latest.Events.Select(e => e.EventType));
+        await original.RecordSessionEventAsync("Unlock", time.AddDays(1));
+        var oldest = await original.GetSessionEventsPageAsync(99, 2, latest.ThroughId);
+        Assert.Equal(1, oldest.PageIndex);
+        Assert.Equal(time.AddDays(-20), Assert.Single(oldest.Events).OccurredUtc);
+        Assert.Equal(4, (await original.GetSessionEventsPageAsync(0, 2)).TotalCount);
+        Assert.Equal(time.AddDays(1), Assert.Single((await other.GetSessionEventsPageAsync(0, 10)).Events).OccurredUtc);
+        await original.ClearAllDataAsync();
+        Assert.Single((await other.GetSessionEventsPageAsync(0, 10)).Events);
+    }
+
+    [Fact]
+    public async Task WindowsImportDeduplicatesRefreshesAndMatchesLiveNotificationsInEitherOrder()
+    {
+        var time = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        await _repository.RecordSessionEventAsync("Lock", time.AddSeconds(1));
+        var liveId = Assert.Single((await _repository.GetSessionEventsPageAsync(0, 10)).Events).Id;
+        WindowsSessionEvent[] events = [
+            new("security:1", "Lock", time),
+            new("security:2", "Unlock", time.AddMinutes(1)),
+            new("sessions:1", "Sign-in", time.AddMinutes(-2)),
+            new("sessions:2", "Sign-out", time.AddMinutes(2))
+        ];
+        await _repository.ImportSessionEventsAsync(events);
+        await _repository.ImportSessionEventsAsync(events);
+        await _repository.RecordSessionEventAsync("Unlock", time.AddMinutes(1).AddSeconds(1));
+
+        var page = await _repository.GetSessionEventsPageAsync(0, 10);
+        Assert.Equal(4, page.TotalCount);
+        var savedLock = Assert.Single(page.Events, e => e.EventType == "Lock");
+        Assert.Equal(liveId, savedLock.Id);
+        Assert.Equal(time, savedLock.OccurredUtc);
     }
 
     [Fact]

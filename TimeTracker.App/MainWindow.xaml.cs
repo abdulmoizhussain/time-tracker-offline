@@ -2,16 +2,19 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Forms;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+using System.Windows.Markup;
 using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using TimeTracker.App.ViewModels;
 using TimeTracker.App.Helpers;
+using TimeTracker.Core.Diagnostics;
 using TimeTracker.Core.Models;
 using Application = System.Windows.Application;
 
@@ -19,7 +22,7 @@ namespace TimeTracker.App;
 
 public partial class MainWindow : Window
 {
-    private readonly ScreenEventsWindow _screenEventsWindow;
+    private ScreenEventsWindow? _screenEventsWindow;
     private readonly ImportExportHistoryWindow _importExportHistoryWindow;
     private NotifyIcon? _notifyIcon;
     private TrayPopupWindow? _trayPopup;
@@ -29,11 +32,16 @@ public partial class MainWindow : Window
     private bool _showingUnfinishedTimer;
     private UnfinishedTimerWindow? _unfinishedTimerWindow;
 
-    public MainWindow(ScreenEventsWindow screenEventsWindow, ImportExportHistoryWindow importExportHistoryWindow)
+    public MainWindow(ImportExportHistoryWindow importExportHistoryWindow)
     {
-        _screenEventsWindow = screenEventsWindow;
         _importExportHistoryWindow = importExportHistoryWindow;
         InitializeComponent();
+        var dateLanguage = XmlLanguage.GetLanguage(CultureInfo.CurrentCulture.IetfLanguageTag);
+        DurationStartDatePicker.Language = RangeStartDatePicker.Language = dateLanguage;
+        Activated += (_, _) =>
+        {
+            if (DataContext is MainViewModel viewModel) viewModel.RefreshManualDateDefaults(DateTime.Today);
+        };
         DataContextChanged += (_, _) => RestoreEntryLayout();
         var view = (GridView)EntriesListView.View;
         ((INotifyCollectionChanged)view.Columns).CollectionChanged += (_, _) => CaptureEntryLayout();
@@ -209,7 +217,11 @@ public partial class MainWindow : Window
         _isExiting = true;
         _unfinishedTimerWindow?.Close();
         try { await ViewModel.CaptureTimerInterruptionAsync(TimerInterruptionReason.Exit, DateTime.UtcNow); }
-        catch (Exception ex) { System.Windows.MessageBox.Show($"Could not record the exit time: {ex.Message}", "Timer recovery"); }
+        catch (Exception ex)
+        {
+            ExceptionLog.Write(ex, "Save timer recovery checkpoint on exit");
+            System.Windows.MessageBox.Show($"Could not record the exit time: {ex.Message}", "Timer recovery");
+        }
         CaptureEntryLayout();
         await ViewModel.SaveEntryQueryPreferencesAsync();
         _notifyIcon?.Dispose();
@@ -259,15 +271,22 @@ public partial class MainWindow : Window
                         CaptureEntryLayout();
                         await viewModel.SaveEntryQueryPreferencesAsync();
                         try { await viewModel.CaptureTimerInterruptionAsync(TimerInterruptionReason.Lock, occurredUtc); }
-                        catch (Exception ex) { viewModel.TimerError = $"Could not save lock time: {ex.Message}"; }
+                        catch (Exception ex)
+                        {
+                            ExceptionLog.Write(ex, "Save timer recovery checkpoint on lock");
+                            viewModel.TimerError = $"Could not save lock time: {ex.Message}";
+                        }
                     }
                     else viewModel.OnSessionUnlocked();
                     try { await viewModel.RecordSessionEventAsync(eventType, occurredUtc); }
-                    catch (Exception ex) { System.Diagnostics.Trace.WriteLine($"Session history: {ex}"); }
+                    catch (Exception ex) { ExceptionLog.Write(ex, $"Record the live {eventType.ToLowerInvariant()} event"); }
                     if (eventType == "Unlock") await ShowUnfinishedTaskAsync(startup: false);
                 }).Task.Unwrap();
             }
-            catch (TaskCanceledException) when (_isExiting || Dispatcher.HasShutdownStarted) { }
+            catch (TaskCanceledException ex) when (_isExiting || Dispatcher.HasShutdownStarted)
+            {
+                ExceptionLog.Write(ex, "Cancel session notification during shutdown");
+            }
         }
     }
 
@@ -312,6 +331,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            ExceptionLog.Write(ex, "Resolve an unfinished timer");
             if (!_isExiting) System.Windows.MessageBox.Show($"Could not resolve the unfinished task: {ex.Message}", "Timer recovery");
         }
         finally { _unfinishedTimerWindow = null; _showingUnfinishedTimer = false; }
@@ -341,13 +361,29 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
-    private void OnScreenEventsClick(object sender, RoutedEventArgs e)
+    private async void OnScreenEventsClick(object sender, RoutedEventArgs e)
     {
-        _screenEventsWindow.Show();
-        _screenEventsWindow.Activate();
-        if (_screenEventsWindow.DataContext is ScreenEventsViewModel vm)
+        try
         {
-            vm.RefreshCommand.Execute(null);
+            if (_screenEventsWindow is { } existing)
+            {
+                existing.Close();
+                return;
+            }
+
+            var window = App.Services.GetRequiredService<ScreenEventsWindow>();
+            window.Owner = this;
+            window.Closed += (_, _) => _screenEventsWindow = null;
+            _screenEventsWindow = window;
+            window.Show();
+            await window.ViewModel.RefreshCommand.ExecuteAsync(null);
+        }
+        catch (Exception ex)
+        {
+            ExceptionLog.Write(ex, "Open screen lock/unlock history");
+            if (_screenEventsWindow?.IsVisible != true) _screenEventsWindow = null;
+            System.Windows.MessageBox.Show(this, $"Could not open the history window. See {ExceptionLog.FileName}.",
+                "Screen Lock/Unlock History", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -484,13 +520,14 @@ public partial class MainWindow : Window
     private void OnManualDateValidationError(object sender, DatePickerDateValidationErrorEventArgs e)
     {
         e.ThrowException = false;
+        ExceptionLog.Write(e.Exception, "Validate a typed manual entry date");
         if (sender is not DatePicker datePicker)
         {
             return;
         }
         // Invalid typed dates must not silently reuse the previously selected date.
-        datePicker.SelectedDate = null;
-        if (System.Windows.Automation.AutomationProperties.GetAutomationId(datePicker) == "DurationStartDatePicker")
+        datePicker.SetCurrentValue(DatePicker.SelectedDateProperty, null);
+        if (datePicker == DurationStartDatePicker)
         {
             ViewModel.ManualStartDate = null;
             ViewModel.ManualDurationError = "Enter a valid Start Date.";
@@ -500,6 +537,18 @@ public partial class MainWindow : Window
             ViewModel.RangeStartDate = null;
             ViewModel.ManualRangeError = "Enter a valid Start Date.";
         }
+    }
+
+    private void OnManualAddClick(object sender, RoutedEventArgs e)
+    {
+        // Click runs before the bound command, including when invoked without moving focus.
+        var isDuration = sender == AddDurationButton;
+        var picker = isDuration ? DurationStartDatePicker : RangeStartDatePicker;
+        var selected = DateTime.TryParse(picker.Text, picker.Language.GetSpecificCulture(), DateTimeStyles.AllowWhiteSpaces,
+            out var typedDate) ? typedDate.Date : (DateTime?)null;
+        picker.SetCurrentValue(DatePicker.SelectedDateProperty, selected);
+        if (isDuration) ViewModel.ManualStartDate = selected;
+        else ViewModel.RangeStartDate = selected;
     }
 
     private void OnManualDescriptionGotFocus(object sender, RoutedEventArgs e)

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Navigation;
 using TimeTracker.App.ViewModels;
+using TimeTracker.Core.Diagnostics;
 
 namespace TimeTracker.App;
 
@@ -47,6 +48,7 @@ public partial class JiraUploadWindow : Window
     private void OnDateValidationError(object sender, DatePickerDateValidationErrorEventArgs e)
     {
         e.ThrowException = false;
+        ExceptionLog.Write(e.Exception, "Validate a typed Jira upload date");
         if (sender == FromPicker) ViewModel.FromDate = null; else ViewModel.ToDate = null;
         ViewModel.ErrorText = "Enter valid From and To dates.";
     }
@@ -55,7 +57,11 @@ public partial class JiraUploadWindow : Window
     {
         if (string.IsNullOrWhiteSpace(ViewModel.FailedEntriesText)) return;
         try { Clipboard.SetText(ViewModel.FailedEntriesText); }
-        catch (ExternalException) { ViewModel.ErrorText = "Clipboard is busy. Select the failed entries and copy them, or try again."; }
+        catch (ExternalException ex)
+        {
+            ExceptionLog.Write(ex, "Copy failed Jira upload entries to the clipboard");
+            ViewModel.ErrorText = "Clipboard is busy. Select the failed entries and copy them, or try again.";
+        }
     }
 
     private void OnCreateTokenNavigate(object sender, RequestNavigateEventArgs e)
@@ -67,6 +73,7 @@ public partial class JiraUploadWindow : Window
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
+            ExceptionLog.Write(ex, "Open the Jira API token management page");
             ViewModel.ErrorText = "Could not open your browser. Go to https://id.atlassian.com/manage-profile/security/api-tokens to create your API token.";
         }
     }

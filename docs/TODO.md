@@ -128,6 +128,14 @@ dotnet publish .\TimeTracker.App\TimeTracker.App.csproj -c Release -r win-x64 --
 
 ## Completed TODOs
 
+- [x] Show the total duration above the Lock/Unlock History list for a valid time range (AR-057).
+- [x] Left-align New time entry and paging controls and reduce vertical spacing in Lock/Unlock History (AR-056).
+- [x] Keep the Screen Lock/Unlock History list in place when errors appear or clear (AR-055).
+- [x] Move the New time entry section and selected times above the history list (AR-054).
+- [x] Put Set start and Set end in each history row (AR-053).
+- [x] Fix reopening Lock/Unlock History and preserve access to saved pages when Windows refresh fails. Log handled exceptions across the app (AR-052).
+- [x] Keep both manual entry forms bound after invalid dates, save under each form’s selected local date, and show the saved week with filters inactive (AR-052).
+- [x] Page through computer-scoped session history, import and deduplicate up to four days of Windows events, and create time entries from any two selected event times (AR-052).
 - [x] Add an Atlassian API token creation hyperlink beside the Jira token field, with account/token-type/copy-and-save guidance and browser-launch error handling (AR-051).
 - [x] Add a separate Jira upload window with required date ranges, editable saved connection/token settings, script-compatible ticket matching/worklog requests, daily logs beside the database, copyable in-memory failures, and separate upload history without changing `TimeEntries` or adding duplicate checks (AR-048/049).
 

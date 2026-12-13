@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using TimeTracker.Core.Diagnostics;
 
 namespace TimeTracker.App.Helpers;
 
@@ -52,8 +53,9 @@ public static class DurationParser
             result = TimeSpan.FromTicks((long)seconds * TimeSpan.TicksPerSecond);
             return true;
         }
-        catch (OverflowException)
+        catch (OverflowException ex)
         {
+            ExceptionLog.Write(ex, "Parse a duration");
             return false;
         }
     }

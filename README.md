@@ -156,6 +156,7 @@ The app follows a layered MVVM architecture:
 
 ### Manual Entries
 - Click **Manual entry** to collapse or expand both manual rows. Collapsing makes more space for the entry list and preserves both drafts. It starts expanded until you save a different toggle state; that state restores on the next launch.
+- Each manual form uses its own Start Date in your Windows date format and keeps that date after saving. When the app regains focus on a new day, an untouched form using the previous default advances to today. After a save, the unfiltered Entries list moves to the week containing the saved date.
 - Manual duration input must be **1 second–24 hours**. Malformed, negative, overflowing, or out-of-range components are rejected with an inline message. Start Date is required; start/end times require 24-hour `HH:mm` or `HH:mm:ss`, with two digits per component, hours 00–23, and minutes/seconds 00–59. `22:45` means 22 hours and 45 minutes; single numbers without a colon are invalid. Both fields show `HH:mm` placeholders and format hints when hovering their labels or inputs. End must follow start on the same day; ambiguous/nonexistent clock-change times are rejected. Stop a running entry before changing its duration/date/times.
 - This input limit does not change existing/imported large durations: list cells, elapsed timers, totals, and JSON exports show full hours without wrapping at 24. Import allows durations above 24 hours within the existing integer-seconds storage range and reports skipped invalid/unrepresentable entries.
 - Both rows place a compact Start Date field first, followed by a wider Description field, then duration or time inputs.
@@ -213,7 +214,9 @@ The app follows a layered MVVM architecture:
 
 ### Screen Lock / Unlock History
 - Records Windows session lock/unlock events while the app is running.
-- Separate screen to review these events.
+- Open **View → Show/Hide Lock/Unlock History** and use **Older** or **Newer** at the bottom left to browse 50 saved events at a time. Opening the window or clicking **Refresh** checks the last 96 hours of Windows logs for the current account. Windows records and matching live notifications are deduplicated. Available events depend on Windows logging and read permissions. Saved history remains accessible if a Windows log cannot be read.
+- History is stored per Windows computer. Copied databases show the destination computer’s own history. Earlier history rows without a recorded computer are preserved in SQLite and hidden from the window.
+- Click **Set start** in the starting event's row and **Set end** in a later event's row. The selected times stay visible above the list as you move between pages, and a valid range shows its total duration. Click **New time entry** at the top left, enter a description, and save. A range spanning midnight saves one entry per local day.
 
 ### Single Instance
 - Uses a per-user named mutex and `EventWaitHandle` so a second launch activates the first instance.
@@ -221,7 +224,7 @@ The app follows a layered MVVM architecture:
 
 ---
 
-By default, the database is `%LOCALAPPDATA%\TimeTracker\Data\timetracker.db`. Timer preferences (`user-settings.json`) and the error log live in `%LOCALAPPDATA%\TimeTracker`; list preferences stay beside the database. Deleting or replacing the installation directory therefore leaves these files intact.
+By default, the database is `%LOCALAPPDATA%\TimeTracker\Data\timetracker.db`. List preferences and `TimeTracker.error.log` stay beside the database. The error log includes handled and unhandled exceptions with timestamps and stack traces. Startup errors before the database path resolves and errors when the database folder is unwritable use `%LOCALAPPDATA%\TimeTracker\TimeTracker.error.log` when available. Timer preferences (`user-settings.json`) stay in `%LOCALAPPDATA%\TimeTracker`. Deleting or replacing the installation directory therefore leaves these files intact.
 
 On first launch with the new storage behavior, an existing database in the old installation-relative folder is copied using SQLite's backup API, including WAL data, with its list preferences. The original remains untouched. An existing destination is never replaced or merged. A migration error stops startup rather than silently opening an empty database. Close the old app before upgrading so it cannot continue logging to the old database after the snapshot.
 
@@ -337,13 +340,15 @@ dotnet publish .\TimeTracker.App\TimeTracker.App.csproj -c Release -r win-x64 --
 
 ## Database Schema & Versioning
 
-The database uses `PRAGMA user_version` for migrations. Current version is **4**.
+The database uses `PRAGMA user_version` for migrations. Current version is **5**.
 
 ### Tables
 
 `TimerInterruptions` (schema v3) stores each running entry's latest recovery reason and UTC timestamp, with a cascading reference to `TimeEntries`. Saving a checkpoint does not change the entry's Created/Modified timestamps.
 
 Schema v4 adds `JiraSettings` (one saved domain/email/encrypted token) and `JiraUploadHistory` (batch summaries and UTC timestamps), without altering `TimeEntries` or adding upload flags to entries.
+
+Schema v5 adds computer scope and Windows event identity to `ScreenSessionEvents`.
 
 #### `TimeEntries`
 | Column | Type | Notes |
@@ -361,9 +366,12 @@ Schema v4 adds `JiraSettings` (one saved domain/email/encrypted token) and `Jira
 | Column | Type | Notes |
 |---|---|---|
 | `Id` | INTEGER PK AI | |
-| `EventType` | TEXT NOT NULL | e.g. `Lock`, `Unlock` |
+| `EventType` | TEXT NOT NULL | `Lock`, `Unlock`, `Sign-in`, or `Sign-out` |
 | `OccurredUtc` | TEXT NOT NULL | |
 | `CreatedUtc` | TEXT NOT NULL | |
+| `ComputerName` | TEXT NULL | Computer name at the time of recording |
+| `ComputerId` | TEXT NULL | Derived from the Windows machine GUID. Blank on legacy rows |
+| `WindowsEventKey` | TEXT NULL | Stable identity for imported Windows events |
 
 #### `ImportExportHistory`
 | Column | Type | Notes |

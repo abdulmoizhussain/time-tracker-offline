@@ -26,8 +26,9 @@ public static class ManualEntryValidation
         startLocal = endLocal = default;
         if (duration < TimeSpan.FromSeconds(1) || duration > TimeSpan.FromHours(24) ||
             preferredEndTime < TimeSpan.Zero || preferredEndTime >= TimeSpan.FromDays(1)) return false;
-        endLocal = date.Date + preferredEndTime;
-        startLocal = duration > preferredEndTime ? date.Date : endLocal - duration;
+        var selectedDate = DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified);
+        endLocal = selectedDate + preferredEndTime;
+        startLocal = duration > preferredEndTime ? selectedDate : endLocal - duration;
         if (duration.Ticks > DateTime.MaxValue.Ticks - startLocal.Ticks) return false;
         endLocal = startLocal + duration;
         return !TimeZoneInfo.Local.IsInvalidTime(startLocal) && !TimeZoneInfo.Local.IsInvalidTime(endLocal) &&

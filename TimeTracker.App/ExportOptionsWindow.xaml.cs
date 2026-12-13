@@ -2,6 +2,8 @@ using System.Windows;
 using System.Windows.Controls;
 using CommunityToolkit.Mvvm.ComponentModel;
 
+using TimeTracker.Core.Diagnostics;
+
 namespace TimeTracker.App;
 
 public partial class ExportOptionsWindow : Window
@@ -53,6 +55,7 @@ public partial class ExportOptionsWindow : Window
     private void OnDateValidationError(object sender, DatePickerDateValidationErrorEventArgs e)
     {
         e.ThrowException = false;
+        ExceptionLog.Write(e.Exception, "Validate a typed export date");
         var picker = (DatePicker)sender;
         picker.SelectedDate = null;
         if (picker == FromPicker) _invalidFrom = true; else _invalidTo = true;

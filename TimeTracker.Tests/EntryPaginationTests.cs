@@ -272,6 +272,24 @@ public sealed class EntryPaginationTests : IDisposable
                     Assert.Contains("after start", vm.ManualRangeError);
                     Assert.Equal(initialCount, (await _repository.GetEntryDateBoundsAsync(new())).Count);
 
+                    var durationDate = currentMonday.AddDays(-22);
+                    var rangeDate = durationDate.AddDays(-7);
+                    vm.ManualStartDate = DateTime.SpecifyKind(durationDate, DateTimeKind.Utc);
+                    vm.ManualDuration = "30";
+                    vm.ManualDescription = "Backdated duration";
+                    await vm.AddDurationEntryCommand.ExecuteAsync(null);
+                    Assert.Equal(durationDate, Assert.Single(vm.Entries).GroupDate);
+                    Assert.Equal(durationDate, vm.ManualStartDate);
+                    vm.RangeStartDate = DateTime.SpecifyKind(rangeDate, DateTimeKind.Utc);
+                    vm.RangeDescription = "Backdated range";
+                    vm.ManualStartTime = "00:15";
+                    vm.ManualEndTime = "00:45";
+                    await vm.AddManualRangeEntryCommand.ExecuteAsync(null);
+                    var backdated = Assert.Single(vm.Entries);
+                    Assert.Equal(rangeDate.AddMinutes(15), backdated.StartUtc!.Value.ToLocalTime());
+                    Assert.Equal(rangeDate.AddMinutes(45), backdated.EndUtc!.Value.ToLocalTime());
+                    Assert.Equal(rangeDate, vm.RangeStartDate);
+
                     await _repository.AddDurationEntryAsync("Large legacy entry", TimeSpan.FromSeconds(1199998800), currentMonday);
                     vm.FilterDescription = "Large legacy";
                     await vm.ApplyEntryFiltersCommand.ExecuteAsync(null);

@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.RegularExpressions;
+using TimeTracker.Core.Diagnostics;
 using TimeTracker.Core.Models;
 
 namespace TimeTracker.App.Services;
@@ -57,12 +58,14 @@ public sealed class JiraWorklogClient(HttpClient httpClient)
             var hint = (int)response.StatusCode == 401 ? " Check your email/token in Connection settings." : "";
             return new(false, ticket, $"API error: {(int)response.StatusCode} {response.ReasonPhrase}.{hint} {body}".Trim());
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex)
         {
+            ExceptionLog.Write(ex, "Send a Jira worklog request", text => Redact(text, token, authorization));
             return new(false, ticket, "Network error. Upload outcome may be unknown; check Jira before retrying.");
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
+            ExceptionLog.Write(ex, "Wait for a Jira worklog response", text => Redact(text, token, authorization));
             return new(false, ticket, "Request timed out. Upload outcome may be unknown; check Jira before retrying.");
         }
     }

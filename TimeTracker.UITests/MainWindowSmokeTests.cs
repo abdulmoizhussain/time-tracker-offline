@@ -69,19 +69,20 @@ public sealed class MainWindowSmokeTests : IDisposable
         try { File.Delete($"{_databasePath}-wal"); } catch { }
     }
 
-    private static AutomationElement? FindWindow(string titleSubstring, int timeoutMs = 10000)
+    private AutomationElement? FindWindow(string titleSubstring, int timeoutMs = 10000, AutomationElement? owner = null)
     {
         var end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (DateTime.UtcNow < end)
         {
-            var desktop = AutomationElement.RootElement;
+            // WPF owned windows can appear beneath their owner in the UI Automation tree.
+            var root = owner ?? AutomationElement.RootElement;
             var condition = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window);
-            var windows = desktop.FindAll(TreeScope.Children, condition);
+            var windows = root.FindAll(owner is null ? TreeScope.Children : TreeScope.Descendants, condition);
             for (var i = 0; i < windows.Count; i++)
             {
                 var window = windows[i];
                 var name = window.Current.Name;
-                if (name.Contains(titleSubstring, StringComparison.OrdinalIgnoreCase))
+                if (window.Current.ProcessId == _application.Id && name.Contains(titleSubstring, StringComparison.OrdinalIgnoreCase))
                 {
                     return window;
                 }
@@ -162,5 +163,34 @@ public sealed class MainWindowSmokeTests : IDisposable
         Thread.Sleep(500);
         _mainWindow = WaitForMainWindow();
         Assert.NotNull(_mainWindow);
+    }
+
+    [Fact]
+    public void LockUnlockHistoryCanReopenAfterClosing()
+    {
+        const string title = "Screen Lock/Unlock History";
+        OpenLockUnlockHistory();
+        var history = FindWindow(title, owner: _mainWindow);
+        Assert.NotNull(history);
+        Assert.NotNull(FindByAutomationId(history, "ScreenEventsList"));
+
+        ((WindowPattern)history.GetCurrentPattern(WindowPattern.Pattern)).Close();
+        Assert.Null(FindWindow(title, timeoutMs: 1000, owner: _mainWindow));
+
+        OpenLockUnlockHistory();
+        var reopened = FindWindow(title, owner: _mainWindow);
+        Assert.NotNull(reopened);
+        Assert.NotNull(FindByAutomationId(reopened, "ScreenEventsList"));
+        Assert.False(_application.HasExited);
+    }
+
+    private void OpenLockUnlockHistory()
+    {
+        var view = FindByAutomationId(_mainWindow!, "ViewMenu");
+        Assert.NotNull(view);
+        ((ExpandCollapsePattern)view.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
+        var history = FindByAutomationId(view, "ScreenEventsMenuItem");
+        Assert.NotNull(history);
+        Click(history);
     }
 }

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using TimeTracker.App.ViewModels;
+using TimeTracker.Core.Diagnostics;
 
 namespace TimeTracker.App;
 
@@ -26,6 +27,7 @@ public partial class EditEntryWindow : Window
     private void OnDateValidationError(object sender, System.Windows.Controls.DatePickerDateValidationErrorEventArgs e)
     {
         e.ThrowException = false;
+        ExceptionLog.Write(e.Exception, "Validate a typed date in Edit entry");
         _viewModel.Date = null;
         _viewModel.Error = "Choose a valid Date.";
     }
